@@ -192,24 +192,20 @@ def _iter_filelike(filelike: IO[str]) -> Iterable[str]:
 
 
 class TextState(_ValueState[str]):
+    """Pure user state for text parsing — just a ``file`` label.
+
+    Position (line:col) is no longer tracked here; it is resolved on demand
+    from the stream offset via :meth:`TextStream.line_col` (attached to errors
+    as ``pos_fn`` at parse time).
+    """
+
     from pathlib import Path
 
-    def __init__(self, file: Path | None = None, line: int = 1, column: int = 0):
+    def __init__(self, file: 'TextState.Path | None' = None):
         self.file = None if file is None else str(file.absolute())
-        self.line = line
-        self.column = column
 
-    def update(self, value: str):
-        lines = value.count('\n')
-        return TextState(
-            line=self.line + lines,
-            column=value.rfind('\n') + 1 if lines else self.column + len(value),
-        )
-
-    def format(self):
-        if self.file is None:
-            return f'{self.line}:{self.column}'
-        return f'{self.file}:{self.line}:{self.column}'
+    def __repr__(self):
+        return f'TextState(file={self.file!r})'
 
 
 def parse_text[R](parser: _Parser[str, R], text: str) -> _Result[str, R]:
@@ -219,15 +215,23 @@ def parse_text[R](parser: _Parser[str, R], text: str) -> _Result[str, R]:
     inspect ``consumed`` and the error tree. Centralizing context construction
     here keeps tests decoupled from the ``Context`` shape.
     """
-    ctx = _Context(TextStream(text), TextState())
-    return parser.run(ctx)
+    stream = TextStream(text)
+    ctx = _Context(stream, TextState())
+    ret = parser.run(ctx)
+    # Attach the stream's line:col resolver so error rendering shows positions
+    # even when the caller inspects ``ret.outcome.error`` directly.
+    if isinstance(ret.outcome, _Fail):
+        ret.outcome.error.pos_fn = stream.line_col
+    return ret
 
 
 def parse[R](parser: _Parser[str, R], text: str):
-    ctx = _Context(TextStream(text), TextState())
+    stream = TextStream(text)
+    ctx = _Context(stream, TextState())
     ret = parser.run(ctx)
     match ret.outcome:
         case _Okay(value=v):
             return v
         case _Fail(error=e):
+            e.pos_fn = stream.line_col
             raise e

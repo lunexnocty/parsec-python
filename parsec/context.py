@@ -3,12 +3,12 @@ from dataclasses import dataclass
 
 
 class IState[I](ABC):
-    @abstractmethod
     def update(self, value: I) -> 'IState[I]':
+        """No longer called by the framework (kept for backward compat)."""
         raise NotImplementedError
 
-    @abstractmethod
     def format(self) -> str:
+        """No longer called by the framework (kept for backward compat)."""
         raise NotImplementedError
 
     @abstractmethod
@@ -24,10 +24,11 @@ class IState[I](ABC):
 class ValueState[I](IState[I]):
     """Base for immutable, value-type states.
 
-    Because the state is never mutated in place (``update`` returns a new
-    instance), :meth:`snapshot` is free — it returns ``self`` — and
-    :meth:`Context.restore` simply rebinds the context's state field back to
-    the captured instance. Subclasses still implement ``update``/``format``.
+    Because the state is never mutated in place, :meth:`snapshot` is free — it
+    returns ``self`` — and :meth:`Context.restore` simply rebinds the context's
+    state field back to the captured instance. The framework no longer calls
+    ``update``/``format``; a user state only needs ``snapshot`` (plus whatever
+    fields the application cares about).
     """
 
     def snapshot(self) -> 'IState[I]':
@@ -64,19 +65,15 @@ class IStream[I](ABC):
 class Context[I]:
     """The mutable parse state, threaded as a single object through one parse.
 
-    Carries the input ``stream`` and the ``state``. Both fields are mutated in
-    place: ``item`` advances the stream and updates the state, and
-    :meth:`restore` rewinds both. Combinators therefore never allocate a new
-    ``Context`` per step — the same object flows through the whole parse.
+    Carries the input ``stream`` and the ``state``. The stream is advanced in
+    place by ``item``; the user ``state`` is replaced wholesale by
+    :meth:`restore` when a branch is rewound. Position is no longer tracked in
+    the state — it lives in the stream offset — so combinators never allocate a
+    new ``Context`` per step; the same object flows through the whole parse.
     """
 
     stream: IStream[I]
     state: IState[I]
-
-    def update(self, value: I) -> 'Context[I]':
-        """Advance the user state by one consumed token, in place."""
-        self.state = self.state.update(value)
-        return self
 
     def checkpoint(self):
         """Snapshot ``(stream offset, state)`` for a later :meth:`restore`.

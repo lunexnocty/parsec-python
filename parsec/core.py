@@ -626,7 +626,9 @@ class Parser[I, R]:
             ctx.restore(tok)
             match r.outcome:
                 case Okay(value=v):
-                    return Result[I, None].fail(_UnExpected(repr(v), ctx.state.format()), 0)
+                    return Result[I, None].fail(
+                        _UnExpected(repr(v), ctx.stream.tell(), ctx.state.snapshot()), 0
+                    )
                 case Fail():
                     return Result[I, None].okay(None, 0)
 
@@ -752,7 +754,11 @@ class Parser[I, R]:
             if fn(r.outcome.value):
                 return r
             return Result[I, R].fail(
-                _UnExpected(repr(r.outcome.value), ctx.state.format()), r.consumed
+                # Point at the start of the unexpected value (it spans
+                # [tell-consumed, tell)), not one past it — keeps the message
+                # internally consistent ("UnExpected 'a' at <where 'a' is>").
+                _UnExpected(repr(r.outcome.value), ctx.stream.tell() - r.consumed, ctx.state.snapshot()),
+                r.consumed,
             )
 
         return parse
@@ -1058,16 +1064,15 @@ class Parser[I, R]:
 @Parser
 def item[I](ctx: _Context[I]) -> Result[I, I]:
     if ctx.stream.eos():
-        return Result[I, I].fail(_EOSError(ctx.state.format()), 0)
+        return Result[I, I].fail(_EOSError(ctx.stream.tell(), ctx.state.snapshot()), 0)
     v = ctx.stream.read().pop()
-    ctx.update(v)
     return Result[I, I].okay(v, 1)
 
 
 @Parser
 def look[I](ctx: _Context[I]) -> Result[I, I]:
     if ctx.stream.eos():
-        return Result[I, I].fail(_EOSError(ctx.state.format()), 0)
+        return Result[I, I].fail(_EOSError(ctx.stream.tell(), ctx.state.snapshot()), 0)
     v = ctx.stream.peek().pop()
     return Result[I, I].okay(v, 0)
 
