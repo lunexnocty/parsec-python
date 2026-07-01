@@ -4,6 +4,7 @@ from parsec.context import IStream as _IStream
 from parsec.core import Fail as _Fail
 from parsec.core import Okay as _Okay
 from parsec.core import Parser as _Parser
+from parsec.core import Result as _Result
 
 
 class TextStream(_IStream[str]):
@@ -50,6 +51,17 @@ class TextState(_IState[str]):
         if self.file is None:
             return f'{self.line}:{self.column}'
         return f'{self.file}:{self.line}:{self.column}'
+
+
+def parse_text[R](parser: _Parser[str, R], text: str) -> _Result[str, R]:
+    """Run ``parser`` on ``text`` and return the full :class:`Result`.
+
+    Unlike :func:`parse`, this does not unwrap the outcome, so callers can
+    inspect ``consumed`` and the error tree. Centralizing context construction
+    here keeps tests decoupled from the ``Context`` shape.
+    """
+    ctx = _Context(TextStream(text), TextState())
+    return parser.run(ctx)
 
 
 def parse[R](parser: _Parser[str, R], text: str):

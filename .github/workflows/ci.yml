@@ -64,4 +64,4 @@ jobs:
 
             - name: Run unit test
               run: |
-                uv run python -m unittest discover -s tests
+                uv run pytest

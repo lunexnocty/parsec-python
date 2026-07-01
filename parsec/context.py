@@ -48,3 +48,22 @@ class Context[I]:
 
     def update(self, value: I):
         return Context(self.stream, self.state.update(value))
+
+    def checkpoint(self):
+        """Snapshot the current stream offset and state for a later :meth:`restore`.
+
+        Used by the backtracking choice combinators (``|`` on a failed branch,
+        ``~`` always). Iterative repetition combinators also rely on it to
+        discard a just-failed attempt without re-parsing.
+        """
+        return (self.stream.tell(), self.state)
+
+    def restore(self, token):
+        """Restore this context to a previously captured :meth:`checkpoint`.
+
+        Returns the (possibly new) context at the snapshot offset/state so
+        callers can write ``ctx = ctx.restore(tok)`` uniformly across the
+        immutable and mutable context models.
+        """
+        offset, state = token
+        return Context(self.stream.seek(offset), state)

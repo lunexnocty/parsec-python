@@ -48,5 +48,7 @@ dev = [
 [tool.ruff.format]
 quote-style = "single"
 indent-style = "space"
-indent-size = 4
 line-ending = "auto"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
