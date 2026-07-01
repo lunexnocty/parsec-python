@@ -21,21 +21,20 @@ class Fail:
 
 @dataclass
 class Result[I, R]:
-    context: _Context[I]
     outcome: Okay[R] | Fail
     consumed: int
 
     @classmethod
-    def okay(cls, ctx: _Context[I], value: R, consumed: int) -> 'Result[I, R]':
-        return cls(ctx, Okay(value), consumed)
+    def okay(cls, value: R, consumed: int) -> 'Result[I, R]':
+        return cls(Okay(value), consumed)
 
     @classmethod
-    def fail(cls, ctx: _Context[I], error: _ParseErr, consumed: int) -> 'Result[I, R]':
-        return cls(ctx, Fail(error), consumed)
+    def fail(cls, error: _ParseErr, consumed: int) -> 'Result[I, R]':
+        return cls(Fail(error), consumed)
 
 
 def _run[I, R](ctx: _Context[I], p: 'Parser[I, R]'):
-    """Run ``p`` at ``ctx`` and return ``(outcome, consumed, ctx_after)``.
+    """Run ``p`` at ``ctx`` (mutating it in place) and return ``(outcome, consumed)``.
 
     Internal engine helper: it never restores on failure. Each combinator that
     needs to discard a failed attempt captures a ``ctx.checkpoint()`` beforehand
@@ -43,7 +42,7 @@ def _run[I, R](ctx: _Context[I], p: 'Parser[I, R]'):
     stays explicit at each choice point (see the "restore responsibility" rule).
     """
     r = p.run(ctx)
-    return r.outcome, r.consumed, r.context
+    return r.outcome, r.consumed
 
 
 class Parser[I, R]:
@@ -240,7 +239,7 @@ class Parser[I, R]:
         Example:
             >>> Parser.okay(42)
         """
-        return cls(lambda ctx: Result[I, R].okay(ctx, value, 0))
+        return cls(lambda ctx: Result[I, R].okay(value, 0))
 
     @classmethod
     def fail(cls, error: _ParseErr) -> 'Parser[I, R]':
@@ -256,7 +255,7 @@ class Parser[I, R]:
         Example:
             >>> Parser.fail(_ParseErr(...))
         """
-        return cls(lambda ctx: Result[I, R].fail(ctx, error, 0))
+        return cls(lambda ctx: Result[I, R].fail(error, 0))
 
     def bind[S](self, fn: Callable[[R], 'Parser[I, S]']) -> 'Parser[I, S]':
         """
@@ -281,11 +280,11 @@ class Parser[I, R]:
             r1 = self.run(ctx)
             match r1.outcome:
                 case Okay(value=v):
-                    r2 = fn(v).run(r1.context)
+                    r2 = fn(v).run(ctx)
                     r2.consumed += r1.consumed
                     return r2
                 case Fail(error=e):
-                    return Result[I, S].fail(r1.context, e, r1.consumed)
+                    return Result[I, S].fail(e, r1.consumed)
 
         return parse
 
@@ -312,9 +311,9 @@ class Parser[I, R]:
             r = self.run(ctx)
             match r.outcome:
                 case Okay(value=v):
-                    return Result[I, S].okay(r.context, fn(v), r.consumed)
+                    return Result[I, S].okay(fn(v), r.consumed)
                 case Fail(error=e):
-                    return Result[I, S].fail(r.context, e, r.consumed)
+                    return Result[I, S].fail(e, r.consumed)
 
         return parse
 
@@ -371,7 +370,7 @@ class Parser[I, R]:
             if isinstance(r2.outcome, Okay):
                 return r2
             alt_err = _AlterError([r1.outcome.error, r2.outcome.error])
-            return Result[I, R].fail(ctx, alt_err.join(), r2.consumed)
+            return Result[I, R].fail(alt_err.join(), r2.consumed)
 
         return parse
 
@@ -399,11 +398,12 @@ class Parser[I, R]:
             r1 = self.run(ctx)
             if r1.consumed > 0 or isinstance(r1.outcome, Okay):
                 return r1
-            r2 = p.run(r1.context)
+            # r1 consumed nothing, so ctx is unchanged; try the alternative on it.
+            r2 = p.run(ctx)
             if isinstance(r2.outcome, Okay):
                 return r2
             alt_err = _AlterError([r1.outcome.error, r2.outcome.error])
-            return Result[I, R].fail(r2.context, alt_err.join(), r2.consumed)
+            return Result[I, R].fail(alt_err.join(), r2.consumed)
 
         return parse
 
@@ -626,9 +626,9 @@ class Parser[I, R]:
             ctx.restore(tok)
             match r.outcome:
                 case Okay(value=v):
-                    return Result[I, None].fail(ctx, _UnExpected(repr(v), ctx.state.format()), 0)
+                    return Result[I, None].fail(_UnExpected(repr(v), ctx.state.format()), 0)
                 case Fail():
-                    return Result[I, None].okay(ctx, None, 0)
+                    return Result[I, None].okay(None, 0)
 
         return parse
 
@@ -714,16 +714,16 @@ class Parser[I, R]:
             items: list[R] = []
             total = 0
             for _ in range(n):
-                outcome, c, ctx = _run(ctx, self)
+                outcome, c = _run(ctx, self)
                 if isinstance(outcome, Fail):
                     # All-or-nothing: failure propagates without restoring
                     # (the enclosing `alter`, if any, rewinds via `consumed`).
-                    return Result[I, list[R]].fail(ctx, outcome.error, total + c)
+                    return Result[I, list[R]].fail(outcome.error, total + c)
                 if c == 0:
                     raise RuntimeError('repeat: parser succeeded without consuming input')
                 items.append(outcome.value)
                 total += c
-            return Result[I, list[R]].okay(ctx, items, total)
+            return Result[I, list[R]].okay(items, total)
 
         return parse
 
@@ -752,7 +752,7 @@ class Parser[I, R]:
             if fn(r.outcome.value):
                 return r
             return Result[I, R].fail(
-                r.context, _UnExpected(repr(r.outcome.value), r.context.state.format()), r.consumed
+                _UnExpected(repr(r.outcome.value), ctx.state.format()), r.consumed
             )
 
         return parse
@@ -830,9 +830,9 @@ class Parser[I, R]:
             # First occurrence is mandatory: a failure here propagates (no
             # restore), mirroring the old `self.bind(...)` head — `many`
             # (= some().alter(okay([]))) backtracks it via its own `alter`.
-            outcome, c, ctx = _run(ctx, self)
+            outcome, c = _run(ctx, self)
             if isinstance(outcome, Fail):
-                return Result[I, list[R]].fail(ctx, outcome.error, c)
+                return Result[I, list[R]].fail(outcome.error, c)
             if c == 0:
                 raise RuntimeError('some: parser succeeded without consuming input')
             items = [outcome.value]
@@ -840,17 +840,17 @@ class Parser[I, R]:
             # Remaining occurrences: a failure ends the run, restoring the
             # position to just before the failed attempt (after the last hit).
             # `consumed` is an independent scalar — never derived from the
-            # (just-rewound) stream position.
+            # (just-rewound) stream position. ctx advances in place on success.
             while True:
                 tok = ctx.checkpoint()
-                outcome, c, after = _run(ctx, self)
+                outcome, c = _run(ctx, self)
                 if isinstance(outcome, Fail):
-                    return Result[I, list[R]].okay(ctx.restore(tok), items, total)
+                    ctx.restore(tok)
+                    return Result[I, list[R]].okay(items, total)
                 if c == 0:
                     raise RuntimeError('some: parser succeeded without consuming input')
                 items.append(outcome.value)
                 total += c
-                ctx = after
 
         return parse
 
@@ -890,9 +890,9 @@ class Parser[I, R]:
         @Parser
         def parse(ctx: _Context[I]) -> Result[I, R]:
             # First operand is mandatory; its failure propagates (no restore).
-            outcome, c, ctx = _run(ctx, self)
+            outcome, c = _run(ctx, self)
             if isinstance(outcome, Fail):
-                return Result[I, R].fail(ctx, outcome.error, c)
+                return Result[I, R].fail(outcome.error, c)
             if c == 0:
                 raise RuntimeError('chainl1: parser succeeded without consuming input')
             acc = outcome.value
@@ -901,19 +901,21 @@ class Parser[I, R]:
                 # Snapshot *before* the operator: if either the operator or the
                 # following operand fails, we discard the whole `op operand`
                 # attempt and keep `acc` (this is what keeps a trailing operator
-                # like the `+` in "1+2+" available for an outer parser).
+                # like the `+` in "1+2+" available for an outer parser). ctx
+                # advances in place through op and operand on success.
                 tok = ctx.checkpoint()
-                o_outcome, o_c, after_op = _run(ctx, op)
+                o_outcome, o_c = _run(ctx, op)
                 if isinstance(o_outcome, Fail):
-                    return Result[I, R].okay(ctx.restore(tok), acc, total)
-                t_outcome, t_c, after_t = _run(after_op, self)
+                    ctx.restore(tok)
+                    return Result[I, R].okay(acc, total)
+                t_outcome, t_c = _run(ctx, self)
                 if isinstance(t_outcome, Fail):
-                    return Result[I, R].okay(ctx.restore(tok), acc, total)
+                    ctx.restore(tok)
+                    return Result[I, R].okay(acc, total)
                 if t_c == 0:
                     raise RuntimeError('chainl1: parser succeeded without consuming input')
                 acc = o_outcome.value(acc)(t_outcome.value)
                 total += o_c + t_c
-                ctx = after_t
 
         return parse
 
@@ -938,9 +940,9 @@ class Parser[I, R]:
         @Parser
         def parse(ctx: _Context[I]) -> Result[I, R]:
             # Collect operands and operators left-to-right, then fold right.
-            outcome, c, ctx = _run(ctx, self)
+            outcome, c = _run(ctx, self)
             if isinstance(outcome, Fail):
-                return Result[I, R].fail(ctx, outcome.error, c)
+                return Result[I, R].fail(outcome.error, c)
             if c == 0:
                 raise RuntimeError('chainr1: parser succeeded without consuming input')
             terms: list[R] = [outcome.value]
@@ -948,24 +950,23 @@ class Parser[I, R]:
             total = c
             while True:
                 tok = ctx.checkpoint()
-                o_outcome, o_c, after_op = _run(ctx, op)
+                o_outcome, o_c = _run(ctx, op)
                 if isinstance(o_outcome, Fail):
-                    ctx = ctx.restore(tok)
+                    ctx.restore(tok)
                     break
-                t_outcome, t_c, after_t = _run(after_op, self)
+                t_outcome, t_c = _run(ctx, self)
                 if isinstance(t_outcome, Fail):
-                    ctx = ctx.restore(tok)
+                    ctx.restore(tok)
                     break
                 if t_c == 0:
                     raise RuntimeError('chainr1: parser succeeded without consuming input')
                 ops.append(o_outcome.value)
                 terms.append(t_outcome.value)
                 total += o_c + t_c
-                ctx = after_t
             acc = terms[-1]
             for i in range(len(terms) - 2, -1, -1):
                 acc = ops[i](terms[i])(acc)
-            return Result[I, R].okay(ctx, acc, total)
+            return Result[I, R].okay(acc, total)
 
         return parse
 
@@ -1049,7 +1050,7 @@ class Parser[I, R]:
             ret = self.run(ctx)
             if isinstance(ret.outcome, Okay):
                 return ret
-            return Result[I, R].fail(ret.context, _Expected(expected, [ret.outcome.error]), ret.consumed)
+            return Result[I, R].fail(_Expected(expected, [ret.outcome.error]), ret.consumed)
 
         return parse
 
@@ -1057,17 +1058,18 @@ class Parser[I, R]:
 @Parser
 def item[I](ctx: _Context[I]) -> Result[I, I]:
     if ctx.stream.eos():
-        return Result[I, I].fail(ctx, _EOSError(ctx.state.format()), 0)
+        return Result[I, I].fail(_EOSError(ctx.state.format()), 0)
     v = ctx.stream.read().pop()
-    return Result[I, I].okay(ctx.update(v), v, 1)
+    ctx.update(v)
+    return Result[I, I].okay(v, 1)
 
 
 @Parser
 def look[I](ctx: _Context[I]) -> Result[I, I]:
     if ctx.stream.eos():
-        return Result[I, I].fail(ctx, _EOSError(ctx.state.format()), 0)
+        return Result[I, I].fail(_EOSError(ctx.state.format()), 0)
     v = ctx.stream.peek().pop()
-    return Result[I, I].okay(ctx, v, 0)
+    return Result[I, I].okay(v, 0)
 
 
 eos = item.absent()
@@ -1083,13 +1085,13 @@ def tokens[I](values: Iterable[I]) -> Parser[I, list[I]]:
         out: list[I] = []
         total = 0
         for v in vals:
-            outcome, c, ctx = _run(ctx, item.eq(v))
+            outcome, c = _run(ctx, item.eq(v))
             if isinstance(outcome, Fail):
                 # Mismatch: failure propagates without restoring; the enclosing
                 # `alter` (if any) rewinds via the reported `consumed`.
-                return Result[I, list[I]].fail(ctx, outcome.error, total + c)
+                return Result[I, list[I]].fail(outcome.error, total + c)
             out.append(outcome.value)
             total += c
-        return Result[I, list[I]].okay(ctx, out, total)
+        return Result[I, list[I]].okay(out, total)
 
     return parse

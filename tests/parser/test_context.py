@@ -8,10 +8,11 @@ restores) and `>>` (bind, propagates without restoring) plus state restoration.
 """
 
 from parsec import item, tokens
+from parsec.context import Context
 from parsec.core import Fail, Okay, Parser
 from parsec.error import UnExpected
 from parsec.text import basic, parse_text
-from parsec.text.context import TextState
+from parsec.text.context import TextState, TextStream
 
 
 def test_alter_restores_offset_on_consumed_failure():
@@ -57,10 +58,12 @@ def test_bind_failure_threads_consumed():
 
 def test_alter_restores_state_across_newline():
     # The failed branch crosses a newline (its state would be line 2); `|` must
-    # restore the *state* too, so the winning branch ends on line 1.
-    r = parse_text(basic.literal('x\nz') | basic.literal('x'), 'x\ny')
+    # restore the *state* too, so the winning branch ends on line 1. The context
+    # is mutable and observable after `run`, so we read its final state directly.
+    ctx = Context(TextStream('x\ny'), TextState())
+    r = (basic.literal('x\nz') | basic.literal('x')).run(ctx)
     assert isinstance(r.outcome, Okay)
     assert r.outcome.value == 'x'
     assert r.consumed == 1
-    assert isinstance(r.context.state, TextState)
-    assert r.context.state.line == 1  # not 2 — the failed branch's line did not leak
+    assert isinstance(ctx.state, TextState)
+    assert ctx.state.line == 1  # not 2 — the failed branch's line did not leak
