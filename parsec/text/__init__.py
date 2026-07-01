@@ -37,10 +37,11 @@ from parsec.text.basic import (
     underline,
     upper,
 )
-from parsec.text.context import parse
+from parsec.text.context import parse, parse_text
 
 __all__ = [
     'parse',
+    'parse_text',
     'alnum',
     'alpha',
     'bindigit',
