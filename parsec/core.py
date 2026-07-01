@@ -358,15 +358,20 @@ class Parser[I, R]:
 
         @Parser
         def parse(ctx: _Context[I]) -> Result[I, R]:
+            tok = ctx.checkpoint()
             r1 = self.run(ctx)
             if isinstance(r1.outcome, Okay):
                 return r1
-            ctx = r1.context.backtrack(r1.consumed, ctx.state) if r1.consumed else r1.context
+            # Failed branch: if it consumed, rewind (offset + state) to the
+            # checkpoint before trying the alternative. `consumed` is the
+            # independent scalar that drives this — never the stream position.
+            if r1.consumed:
+                ctx.restore(tok)
             r2 = p.run(ctx)
             if isinstance(r2.outcome, Okay):
                 return r2
             alt_err = _AlterError([r1.outcome.error, r2.outcome.error])
-            return Result[I, R].fail(r2.context, alt_err.join(), r2.consumed)
+            return Result[I, R].fail(ctx, alt_err.join(), r2.consumed)
 
         return parse
 
@@ -613,8 +618,12 @@ class Parser[I, R]:
     def absent(self) -> 'Parser[I, None]':
         @Parser
         def parse(ctx: _Context[I]) -> Result[I, None]:
+            tok = ctx.checkpoint()
             r = self.run(ctx)
-            ctx = r.context.backtrack(r.consumed, ctx.state) if r.consumed else r.context
+            # `~` is a pure lookahead: it must consume nothing and leave no
+            # state side effect, so it always restores to the checkpoint
+            # regardless of whether the inner parser consumed or succeeded.
+            ctx.restore(tok)
             match r.outcome:
                 case Okay(value=v):
                     return Result[I, None].fail(ctx, _UnExpected(repr(v), ctx.state.format()), 0)

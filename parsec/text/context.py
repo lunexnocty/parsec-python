@@ -2,8 +2,8 @@ from bisect import bisect_right
 from typing import IO, Iterable, Iterator, cast
 
 from parsec.context import Context as _Context
-from parsec.context import IState as _IState
 from parsec.context import IStream as _IStream
+from parsec.context import ValueState as _ValueState
 from parsec.core import Fail as _Fail
 from parsec.core import Okay as _Okay
 from parsec.core import Parser as _Parser
@@ -191,7 +191,7 @@ def _iter_filelike(filelike: IO[str]) -> Iterable[str]:
         yield chunk
 
 
-class TextState(_IState[str]):
+class TextState(_ValueState[str]):
     from pathlib import Path
 
     def __init__(self, file: Path | None = None, line: int = 1, column: int = 0):

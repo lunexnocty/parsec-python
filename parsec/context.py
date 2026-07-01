@@ -11,6 +11,28 @@ class IState[I](ABC):
     def format(self) -> str:
         raise NotImplementedError
 
+    @abstractmethod
+    def snapshot(self) -> 'IState[I]':
+        """Return a value that :meth:`Context.restore` can reinstate.
+
+        For an immutable value-type state this is just ``self`` (zero cost);
+        a mutable state must return an independent copy here.
+        """
+        raise NotImplementedError
+
+
+class ValueState[I](IState[I]):
+    """Base for immutable, value-type states.
+
+    Because the state is never mutated in place (``update`` returns a new
+    instance), :meth:`snapshot` is free — it returns ``self`` — and
+    :meth:`Context.restore` simply rebinds the context's state field back to
+    the captured instance. Subclasses still implement ``update``/``format``.
+    """
+
+    def snapshot(self) -> 'IState[I]':
+        return self
+
 
 class IStream[I](ABC):
     @abstractmethod
@@ -40,30 +62,40 @@ class IStream[I](ABC):
 
 @dataclass
 class Context[I]:
+    """The mutable parse state, threaded as a single object through one parse.
+
+    Carries the input ``stream`` and the ``state``. Both fields are mutated in
+    place: ``item`` advances the stream and updates the state, and
+    :meth:`restore` rewinds both. Combinators therefore never allocate a new
+    ``Context`` per step — the same object flows through the whole parse.
+    """
+
     stream: IStream[I]
     state: IState[I]
 
-    def backtrack(self, consumed: int, state: IState[I]):
-        return Context(self.stream.move(-consumed), state)
-
-    def update(self, value: I):
-        return Context(self.stream, self.state.update(value))
+    def update(self, value: I) -> 'Context[I]':
+        """Advance the user state by one consumed token, in place."""
+        self.state = self.state.update(value)
+        return self
 
     def checkpoint(self):
-        """Snapshot the current stream offset and state for a later :meth:`restore`.
+        """Snapshot ``(stream offset, state)`` for a later :meth:`restore`.
 
-        Used by the backtracking choice combinators (``|`` on a failed branch,
-        ``~`` always). Iterative repetition combinators also rely on it to
-        discard a just-failed attempt without re-parsing.
+        Used by the backtracking combinators (``|`` on a failed branch, ``~``
+        always) and by the iterative repetition combinators to discard a
+        just-failed attempt. The offset is captured as a value and the state
+        via :meth:`IState.snapshot`, so later in-place mutation cannot corrupt
+        the captured point.
         """
-        return (self.stream.tell(), self.state)
+        return (self.stream.tell(), self.state.snapshot())
 
-    def restore(self, token):
-        """Restore this context to a previously captured :meth:`checkpoint`.
+    def restore(self, token) -> 'Context[I]':
+        """Restore this context in place to a :meth:`checkpoint` snapshot.
 
-        Returns the (possibly new) context at the snapshot offset/state so
-        callers can write ``ctx = ctx.restore(tok)`` uniformly across the
-        immutable and mutable context models.
+        Returns ``self`` (identity preserved) so callers may write
+        ``ctx = ctx.restore(tok)`` uniformly.
         """
         offset, state = token
-        return Context(self.stream.seek(offset), state)
+        self.stream = self.stream.seek(offset)
+        self.state = state
+        return self
