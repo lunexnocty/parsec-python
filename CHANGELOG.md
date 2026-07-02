@@ -58,3 +58,31 @@ stream / error types.
   mutable context advancing in place rather than threading `result.context`.
 - CI runs `pytest` (it previously ran `unittest discover`, which collected
   **0** tests because the test classes did not subclass `TestCase`).
+
+### Tests
+- **Test suite rebuilt along the source layout (1:1).** Each `parsec/**.py`
+  module now has a matching `tests/test_*.py`; the old `tests/parser/` tree
+  (6 files) is gone. 334 tests, 96% line coverage (`--cov=parsec`).
+- **Black-box / white-box split per module.** Black-box cases parse through
+  `parse()` / `parse_text()` and assert user-visible outcomes (values,
+  success/failure, trailing-operator preservation); white-box sections pin
+  `Result.consumed`, error-tree structure, checkpoint/restore, and the
+  `RuntimeError` guards in the iterative combinators.
+- **Property-based tests (hypothesis)** for the monad laws (left/right
+  identity, associativity) and functor laws (identity, composition). `hypothesis`
+  and `pytest-cov` are now dev dependencies.
+- **De-duplication.** The old `test_long_input.py`'s 6 overlapping recursion
+  regressions collapsed into a single parametrized case; `consumed`
+  assertions live in one white-box section per combinator instead of being
+  scattered; `test_combinator.py` only verifies curried-wrapper delegation
+  (semantics are tested once in `test_core.py`).
+- **Hardened assertions.** Structured checks (child counts, exact offsets,
+  exact types) replace the old substring-matching weak assertions in
+  `test_error`. `parse()` failure is now narrowed to `ParseErr` (was an
+  over-broad `Exception`).
+- **Known-wart pinning.** The non-atomic `where` / `eq` / `char` filter
+  primitives (consume-then-test → mismatch reports `consumed == 1`) and the
+  CRLF `line_col` gap are pinned in dedicated white-box sections with
+  "known gap" notes, so a later fix is a deliberate, visible change.
+- No test depends on `examples.*` (the streaming-equivalence property is
+  tested as a pure stream property across the four legal source shapes).

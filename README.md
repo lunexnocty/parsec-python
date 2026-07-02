@@ -135,11 +135,10 @@ class Context[I]:
   state: IState[I]
 ```
 
-The `Result[I, R]` type represents the outcome of a parsing operation, containing the updated context, the parsing result (either a successfully parsed value or an error), and the number of input elements consumed during parsing.
+The `Result[I, R]` type represents the outcome of a parsing operation: the parsing result (either a successfully parsed value or an error) and the number of input elements consumed during parsing.
 
 ```python
 class Result[I, R]:
-  context: Context[I]
   outcome: Okay[R] | Fail
   consumed: int
 ```
@@ -147,3 +146,15 @@ class Result[I, R]:
 The `combinator` module provides a curried functional interface for composing parsers, and also supports method chaining. Both styles are equivalent in expressive power.
 
 `Parsec` do not support left-recursive grammars.
+
+## Testing
+
+The test suite mirrors the source layout one-to-one (`parsec/**.py` → `tests/test_*.py`) and splits each module into black-box cases (parsing through `parse()` / `parse_text()`) and white-box cases (`Result.consumed`, error-tree structure, checkpoint/restore). Property-based tests (via `hypothesis`) cover the monad and functor laws.
+
+```bash
+uv run pytest                          # run the full suite
+uv run pytest --cov=parsec --cov-report=term-missing   # with coverage
+uv run pytest --hypothesis-seed=0      # deterministic property-based runs (CI)
+```
+
+See [`CHANGELOG.md`](./CHANGELOG.md) for the full list of changes in this release.
